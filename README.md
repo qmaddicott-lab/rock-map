@@ -7,3 +7,4 @@ Open `rock-map.html` in a browser (needs internet), or host this folder on any h
 - Localities: mindat.org API with the user's own key (a free account is needed; check Mindat's data licence before publishing).
 - Rock descriptions and the built-in site list are general reference notes, not BGS or Mindat text.
 - Map library: Leaflet 1.9.4 (licence in `vendor/LICENSE`).
+- Cross sections: heights from Terrain Tiles on AWS; the fill below ground is schematic, not a geological model.

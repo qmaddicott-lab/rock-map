@@ -87,7 +87,7 @@ async function drawLines() {
     try {
       const fs = await ogc(k, [r(b.getWest() * q) / q, r(b.getSouth() * q) / q, Math.ceil(b.getEast() * q) / q, Math.ceil(b.getNorth() * q) / q], 1000);
       if (!cfg[k]) continue;
-      const nu = L.geoJSON(fs, {style:STY[k], onEachFeature:(f, l) => l.on('click', e => { L.DomEvent.stop(e); showLine(k, f, e.latlng); })});
+      const nu = L.geoJSON(fs, {style:STY[k], onEachFeature:(f, l) => l.on('click', e => { L.DomEvent.stop(e); if (!secPick(e.latlng)) showLine(k, f, e.latlng); })});
       lineLayer[k]?.remove(); lineLayer[k] = nu.addTo(map); lineErr = 0;
     } catch { if (!lineErr) { lineErr = 1; toast('BGS dyke and fault lines are not loading. They will retry when you move the map.'); } }
   }
@@ -168,13 +168,13 @@ const siteLayer = L.layerGroup().addTo(map), pinLayer = L.layerGroup().addTo(map
 function drawSites() {
   siteLayer.clearLayers(); if (!cfg.loc) return;
   const b = map.getBounds().pad(.1), v = sites.filter(s => b.contains([s.y, s.x])); if (mdReady && map.getZoom() < 10) return;
-  for (const s of v.slice(0, 1500)) L.circleMarker([s.y, s.x], {radius:7, color:'#fff', weight:2, fillColor:'#0a6ebd', fillOpacity:1}).bindTooltip(esc(s.n.split(',')[0])).on('click', e => { L.DomEvent.stop(e); showSite(s); }).addTo(siteLayer);
+  for (const s of v.slice(0, 1500)) L.circleMarker([s.y, s.x], {radius:7, color:'#fff', weight:2, fillColor:'#0a6ebd', fillOpacity:1}).bindTooltip(esc(s.n.split(',')[0])).on('click', e => { L.DomEvent.stop(e); if (!secPick(e.latlng)) showSite(s); }).addTo(siteLayer);
 }
 const mdLink = s => s.id ? `https://www.mindat.org/loc-${s.id}.html` : 'https://www.mindat.org/search.php?search=' + encodeURIComponent(s.n.split(',')[0]);
 
 /* Details panel */
 let token = 0; const mark = L.layerGroup().addTo(map);
-function panel(h) { $('info').innerHTML = `<button class="x" aria-label="Close details" data-close>×</button>${h}`; $('info').hidden = false; $('info').scrollTop = 0; $('foot').hidden = true; showLayers(false); }
+function panel(h) { $('info').innerHTML = `<button class="x" aria-label="Close details" data-close>×</button>${h}`; $('info').hidden = false; $('info').scrollTop = 0; $('info').classList.remove('wide'); $('foot').hidden = true; showLayers(false); }
 const rockBody = r => `<h3>What it looks like</h3><p>${r.looks}</p><h3>Mineralogy</h3>${r.min.map(m => `<div class="min"><i style="background:${m[2]}"></i>${m[0]}<span>${m[1]}</span></div>`).join('')}<h3>Test it in the hand</h3><p>${r.test}</p><h3>Deposits and minerals to look for</h3><p>${r.dep}</p>`;
 const swBox = r => r ? `<div class="sw">${swatch(r)}</div>` : '';
 const where = ll => `${gridRef(ll.lat, ll.lng) || 'Off the British grid'} · ${ll.lat.toFixed(4)}, ${ll.lng.toFixed(4)}`;
@@ -187,14 +187,14 @@ function sitesHtml(ll) {
 }
 const safety = '<p class="warn">Mapped rock may lie under soil or drift. Get the landowner\'s permission, do not hammer at protected sites (SSSIs), and stay out of old mine workings.</p>';
 
-async function pointInfo(ll) { // 1:50,000 attributes at a point
+async function attrsAt(k, ll) { // 1:50,000 attributes at a point
   const z = Math.max(map.getZoom(), 14), p = map.project(ll, z), a = map.unproject(p.subtract([50, 50]), z), b = map.unproject(p.add([51, 51]), z), c = L.CRS.EPSG3857, s = c.project(a), t = c.project(b);
-  const one = async k => {
-    const ns = wmsNames[k].join(), txt = await get(`${WMS}?service=WMS&version=1.3.0&request=GetFeatureInfo&layers=${ns}&query_layers=${ns}&styles=&crs=EPSG:3857&bbox=${s.x},${t.y},${t.x},${s.y}&width=101&height=101&i=50&j=50&format=image/png&info_format=${encodeURIComponent(gfi)}&feature_count=5`, 'text');
-    if (/^\s*\{/.test(txt)) return (JSON.parse(txt).features || []).map(f => f.properties);
-    const x = new DOMParser().parseFromString(txt, 'text/xml'); return [...x.getElementsByTagName('FIELDS')].map(e => Object.fromEntries([...e.attributes].map(q => [q.name, q.value])));
-  };
-  const r = await Promise.allSettled([one('bed'), one('sup'), one('lin')]); return {bed:r[0].value?.[0], sup:r[1].value?.[0], lin:(r[2].value || []).map(facts).filter(t => t.feat || t.name)};
+  const ns = wmsNames[k].join(), txt = await get(`${WMS}?service=WMS&version=1.3.0&request=GetFeatureInfo&layers=${ns}&query_layers=${ns}&styles=&crs=EPSG:3857&bbox=${s.x},${t.y},${t.x},${s.y}&width=101&height=101&i=50&j=50&format=image/png&info_format=${encodeURIComponent(gfi)}&feature_count=5`, 'text');
+  if (/^\s*\{/.test(txt)) return (JSON.parse(txt).features || []).map(f => f.properties);
+  const x = new DOMParser().parseFromString(txt, 'text/xml'); return [...x.getElementsByTagName('FIELDS')].map(e => Object.fromEntries([...e.attributes].map(q => [q.name, q.value])));
+}
+async function pointInfo(ll) {
+  const r = await Promise.allSettled(['bed','sup','lin'].map(k => attrsAt(k, ll))); return {bed:r[0].value?.[0], sup:r[1].value?.[0], lin:(r[2].value || []).map(facts).filter(t => t.feat || t.name)};
 }
 async function inspect(ll) {
   const me = ++token; mark.clearLayers(); L.circleMarker(ll, {radius:9, color:'#fff', weight:3, fillColor:'#4a1d4f', fillOpacity:1}).addTo(mark);
@@ -240,7 +240,7 @@ async function showSite(s) {
 }
 
 /* Saved finds */
-function drawPins() { pinLayer.clearLayers(); for (const p of pins) L.circleMarker([p.y, p.x], {radius:8, color:'#fff', weight:2, fillColor:'#e07800', fillOpacity:1}).bindTooltip(esc(p.t)).on('click', e => { L.DomEvent.stop(e); pinForm(L.latLng(p.y, p.x), p.t, p); }).addTo(pinLayer); }
+function drawPins() { pinLayer.clearLayers(); for (const p of pins) L.circleMarker([p.y, p.x], {radius:8, color:'#fff', weight:2, fillColor:'#e07800', fillOpacity:1}).bindTooltip(esc(p.t)).on('click', e => { L.DomEvent.stop(e); if (!secPick(e.latlng)) pinForm(L.latLng(p.y, p.x), p.t, p); }).addTo(pinLayer); }
 function pinForm(ll, t, p) {
   ++token; acts = [() => { const v = {x:ll.lng, y:ll.lat, t:$('pt').value.trim() || 'Saved spot', n:$('pn').value}; if (p) pins[pins.indexOf(p)] = v; else pins.push(v); store.set('pins', pins); drawPins(); listPins(); }, () => { pins = pins.filter(q => q !== p); store.set('pins', pins); drawPins(); listPins(); }, () => inspect(ll)];
   panel(`<div class="pad"><h2>${p ? 'Edit saved spot' : 'Save this spot'}</h2><p class="mut">${where(ll)}</p><label class="f" for="pt">Name</label><input id="pt" value="${esc(t)}"><label class="f" for="pn">Notes</label><textarea id="pn" rows="4" placeholder="What did you find?">${esc(p?.n || '')}</textarea><div class="tabs"><button data-act="0" aria-pressed="true">Save</button>${p ? '<button data-act="1">Delete</button>' : ''}<button data-act="2">Rock type here</button></div></div>`);
@@ -283,16 +283,116 @@ $('search').addEventListener('submit', async e => {
 });
 
 /* Controls */
-$('info').addEventListener('click', e => { const a = e.target.closest('[data-act]'); if (e.target.closest('[data-close]')) { ++token; $('info').hidden = true; mark.clearLayers(); hint(); } else if (a) acts[a.dataset.act]?.(); });
+$('info').addEventListener('click', e => { const a = e.target.closest('[data-act]'); if (e.target.closest('[data-close]')) { ++token; $('info').hidden = true; mark.clearLayers(); secLayer.clearLayers(); hint(); } else if (a) acts[a.dataset.act]?.(); });
 $('layers').addEventListener('click', e => { if (e.target.closest('[data-close]')) showLayers(false); });
 $('bLay').onclick = () => { if (innerWidth <= 760) $('info').hidden = true; showLayers($('layers').hidden); };
 $('bPins').onclick = listPins; $('bIn').onclick = () => map.zoomIn(); $('bOut').onclick = () => map.zoomOut();
-let me;
-$('bLoc').onclick = () => { if (!navigator.geolocation) return toast('This browser cannot share a location. Search for a postcode instead.'); toast('Finding you');
-  navigator.geolocation.getCurrentPosition(p => { const ll = L.latLng(p.coords.latitude, p.coords.longitude); me?.remove(); me = L.circle(ll, {radius:p.coords.accuracy, color:'#1d86d8', weight:2, fillOpacity:.12, interactive:false}).addTo(map); $('toast').hidden = true; go([ll.lat, ll.lng], 14); },
-    () => toast(local ? 'Location is blocked for a page opened as a file in some browsers. Search for your postcode instead.' : 'Location was not available. Allow it in your browser, or search for your postcode.'), {enableHighAccuracy:true, timeout:15000}); };
-function hint() { $('foot').hidden = !$('info').hidden; $('foot').textContent = map.getZoom() < 13 && (cfg.bed || cfg.sup) ? 'Overview map. Zoom in for detail' : 'Tap the map to identify the rock'; }
-map.on('click', e => { $('hits').hidden = true; if (!$('layers').hidden && innerWidth <= 760) return showLayers(false); inspect(e.latlng); });
+
+/* Live location: follows you until you drag the map; tap the button again to re-centre, or to stop */
+let watch = null, follow = false, hereLL, hereAt, hereTok = -1, hereName = '', hereBusy = 0; const hereLayer = L.layerGroup().addTo(map);
+function locUi() { $('bLoc').classList.toggle('on', watch !== null && follow); $('bLoc').classList.toggle('idle', watch !== null && !follow);
+  $('bLoc').setAttribute('aria-label', watch === null ? 'Follow my location' : follow ? 'Stop following my location' : 'Centre on my location again'); }
+function stopLoc() { if (watch !== null) navigator.geolocation.clearWatch(watch); watch = null; follow = false; hereLL = hereAt = null; hereName = ''; hereLayer.clearLayers(); locUi(); hint(); }
+async function onFix(p) {
+  if (watch === null) return;
+  const ll = L.latLng(p.coords.latitude, p.coords.longitude), first = !hereLL; hereLL = ll; hereLayer.clearLayers();
+  L.circle(ll, {radius:p.coords.accuracy, color:'#1d86d8', weight:1, fillOpacity:.12, interactive:false}).addTo(hereLayer);
+  L.circleMarker(ll, {radius:8, color:'#fff', weight:3, fillColor:'#1d86d8', fillOpacity:1, interactive:false}).addTo(hereLayer);
+  if (first) { $('toast').hidden = true; hereAt = ll; hereBusy = Date.now(); map.setView(ll, Math.max(map.getZoom(), 14), {animate:false}); const w = inspect(ll); hereTok = token; w.then(() => nameHere(ll)); return; }
+  if (follow) { const off = innerWidth <= 760 && !$('info').hidden ? innerHeight * .23 : 0; map.panTo(map.unproject(map.project(ll).add([0, off]))); }
+  // look the rock up again after about 40 m of movement, at most every 8 seconds
+  if (map.distance(ll, hereAt) > 40 && Date.now() - hereBusy > 8000) { hereBusy = Date.now(); hereAt = ll; const old = hereName; await nameHere(ll);
+    if (hereName && old && hereName !== old) { if (hereTok === token && !$('info').hidden) { inspect(ll); hereTok = token; } else toast('New rock: ' + hereName); } }
+}
+async function nameHere(ll) { try { const f = (await attrsAt('bed', ll))[0]; if (watch === null) return; const t = f && facts(f); hereName = t ? `${matchRocks(t.rock)[0]?.name || t.rock} (${t.name})` : ''; hint(); } catch {} }
+$('bLoc').onclick = () => {
+  if (!navigator.geolocation) return toast('This browser cannot share a location. Search for a postcode instead.');
+  if (watch !== null && follow) { stopLoc(); return toast('Stopped following your location.'); }
+  follow = true; if (watch !== null) { locUi(); if (hereLL) map.panTo(hereLL); return; }
+  toast('Finding you');
+  watch = navigator.geolocation.watchPosition(onFix, e => { if (hereLL && e.code !== 1) return; stopLoc(); toast(local ? 'Location is blocked for a page opened as a file in some browsers. Search for your postcode instead.' : 'Location was not available. Allow it in your browser, or search for your postcode.'); }, {enableHighAccuracy:true, timeout:20000, maximumAge:3000});
+  locUi();
+};
+map.on('dragstart', () => { if (watch !== null) { follow = false; locUi(); } });
+
+/* Cross section: ground profile from height tiles, coloured by the bedrock mapped at the surface */
+let sec = null; const secLayer = L.layerGroup().addTo(map);
+function secStart() {
+  if (sec) { sec = null; secLayer.clearLayers(); $('bSec').classList.remove('on'); return hint(); }
+  sec = []; ++token; mark.clearLayers(); secLayer.clearLayers(); $('info').hidden = true; showLayers(false); $('bSec').classList.add('on'); hint();
+}
+function secPick(ll) {
+  if (!sec) return false; sec.push(ll); L.circleMarker(ll, {radius:7, color:'#fff', weight:2, fillColor:'#211b2a', fillOpacity:1, interactive:false}).addTo(secLayer);
+  if (sec.length === 2) { const [a, b] = sec, d = map.distance(a, b);
+    if (d < 200 || d > 6e4) { sec.pop(); secLayer.clearLayers(); L.circleMarker(a, {radius:7, color:'#fff', weight:2, fillColor:'#211b2a', fillOpacity:1, interactive:false}).addTo(secLayer); toast(d < 200 ? 'Pick an end point at least 200 m away.' : 'Pick an end point within 60 km.'); }
+    else { sec = null; $('bSec').classList.remove('on'); a.lng <= b.lng ? section(a, b) : section(b, a); } }
+  hint(); return true;
+}
+const tiles = new Map();
+function heightTile(z, x, y) {
+  const k = `${z}/${x}/${y}`;
+  if (!tiles.has(k)) tiles.set(k, new Promise((ok, no) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onerror = () => { tiles.delete(k); no(new Error('tile')); };
+    i.onload = () => { const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d', {willReadFrequently:true}); g.drawImage(i, 0, 0); ok(g.getImageData(0, 0, 256, 256).data); };
+    i.src = `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${k}.png`; }));
+  return tiles.get(k);
+}
+async function height(ll, z) { const p = map.project(ll, z), x = Math.floor(p.x), y = Math.floor(p.y), d = await heightTile(z, x >> 8, y >> 8), i = ((y & 255) * 256 + (x & 255)) * 4; return d[i] * 256 + d[i + 1] + d[i + 2] / 256 - 32768; }
+function crossings(fs, a, b) { // fraction along a-b where each feature is crossed
+  const out = [], rx = b.lng - a.lng, ry = b.lat - a.lat;
+  for (const f of fs || []) { const g = f.geometry, hit = [], parts = !g ? [] : g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates.flat() : g.coordinates;
+    for (const c of parts) for (let i = 1; i < c.length; i++) { const sx = c[i][0] - c[i-1][0], sy = c[i][1] - c[i-1][1], q = rx * sy - ry * sx; if (!q) continue;
+      const ux = c[i-1][0] - a.lng, uy = c[i-1][1] - a.lat, t = (ux * sy - uy * sx) / q, u = (ux * ry - uy * rx) / q; if (t >= 0 && t <= 1 && u >= 0 && u <= 1) hit.push(t); }
+    if (hit.length) out.push({f, t:hit.reduce((x, y) => x + y) / hit.length}); }
+  return out.sort((x, y) => x.t - y.t);
+}
+async function section(a, b) {
+  const me = ++token, len = map.distance(a, b), n = Math.max(24, Math.min(60, Math.round(len / 120))), at = t => L.latLng(a.lat + (b.lat - a.lat) * t, a.lng + (b.lng - a.lng) * t);
+  L.polyline([a, b], {color:'#fff', weight:8, interactive:false}).addTo(secLayer); L.polyline([a, b], {color:'#211b2a', weight:4, interactive:false}).addTo(secLayer);
+  for (const [p, t] of [[a, 'A'], [b, 'B']]) L.marker(p, {interactive:false, icon:L.divIcon({className:'ab', html:t, iconSize:[26, 26]})}).addTo(secLayer);
+  $('toast').hidden = true; panel('<div class="pad"><h2>Cross section</h2><p id="secMsg" role="status">Reading heights and rocks along the line.</p></div>'); $('info').classList.add('wide');
+  map.fitBounds(L.latLngBounds(a, b), {paddingTopLeft:[30, 90], paddingBottomRight:[80, innerHeight - $('info').getBoundingClientRect().top + 25], maxZoom:15, animate:false});
+  const hz = len < 8000 ? 13 : len < 25000 ? 12 : 11, m = 160, geo = Array(n), box = [Math.min(a.lng, b.lng) - .001, Math.min(a.lat, b.lat) - .001, Math.max(a.lng, b.lng) + .001, Math.max(a.lat, b.lat) + .001];
+  let next = 0, done = 0, bad = 0;
+  const work = async () => { while (next < n && me === token) { const i = next++; try { const f = (await attrsAt('bed', at((i + .5) / n)))[0]; geo[i] = f ? facts(f) : 0; } catch { geo[i] = null; bad++; }
+    done++; if (me === token && $('secMsg')) $('secMsg').textContent = `Reading heights and rocks along the line: ${Math.round(done / n * 100)}%`; } };
+  const [hs, fa, dy] = await Promise.all([Promise.all(Array.from({length:m + 1}, (_, i) => height(at(i / m), hz))).catch(() => null), ogc('fault', box, 1000).catch(() => null), ogc('dyke', box, 1000).catch(() => null), ...Array.from({length:6}, work)]);
+  if (me !== token) return;
+  const fail = t => { panel(`<div class="pad"><h2>Cross section</h2><p>${t}</p></div>`); };
+  if (!hs) return fail('Ground heights could not be loaded. Check your connection and draw the line again.');
+  if (bad > n / 2) return fail('The BGS service did not answer for most of the line. Draw it again in a moment.');
+  const segs = []; geo.forEach((g, i) => { const k = g ? g.name + '|' + g.rock : g === 0 ? '0' : 'x', l = segs.at(-1); if (l?.k === k) l.e = i + 1; else segs.push({k, g, s:i, e:i + 1}); });
+  drawSection({a, b, len, n, m, hs, segs, at, fa:crossings(fa, a, b), dy:crossings(dy, a, b), miss:!fa || !dy});
+}
+function drawSection(S) {
+  acts = []; const keys = [...new Set(S.segs.map(s => s.k))], used = {}, info = {};
+  for (const k of keys) { const s = S.segs.find(q => q.k === k), r = s.g ? matchRocks(s.g.rock)[0] || matchRocks(s.g.name)[0] : null, c = s.g ? r?.bg || '#999999' : '#c9d6df', d = used[c] = (used[c] ?? -1) + 1;
+    const f = [1, .8, 1.18, .66, 1.32][d % 5]; info[k] = {r, no:keys.indexOf(k) + 1, col:'#' + [1, 3, 5].map(i => Math.min(255, Math.round(parseInt(c.slice(i, i + 2), 16) * f)).toString(16).padStart(2, 0)).join('')}; }
+  const lo = Math.min(...S.hs), hi = Math.max(...S.hs), H = 210, T = 26, B = 24, Lm = 46;
+  panel(`<div class="pad"><h2>Cross section, ${dist(S.len)}</h2><p class="mut">A ${gridRef(S.a.lat, S.a.lng)} to B ${gridRef(S.b.lat, S.b.lng)}. Highest ${Math.round(hi)} m, lowest ${Math.round(lo)} m.</p><svg id="secSvg" role="img" aria-label="Ground profile from A to B coloured by bedrock"></svg>
+  <p class="warn">The top line and the colours at the surface are mapped. Colours fade out below because this data does not show how the layers tilt or how thick they are. Faults and dykes are drawn vertical for the same reason.</p>
+  <h3>Rocks along the line, A to B</h3>${S.segs.map(s => { const i = info[s.k]; return `<button class="near" data-act="${acts.push(() => { const p = S.at((s.s + s.e) / 2 / S.n); inspect(p); }) - 1}"><b><i class="no" style="background:${i.col}">${i.no}</i>${esc(s.g ? s.g.name || s.g.rock : s.g === 0 ? 'Sea or not mapped' : 'Could not be read')}</b><span>${dist((s.e - s.s) / S.n * S.len)}</span>${s.g ? `<small>${esc(s.g.rock)}${s.g.age ? ', ' + esc(s.g.age) : ''}</small>` : ''}</button>`; }).join('')}
+  <h3>Faults and dykes crossed</h3>${[...S.fa.map(o => ({...o, k:'fault'})), ...S.dy.map(o => ({...o, k:'dyke'}))].sort((x, y) => x.t - y.t).map(o => row(facts(o.f.properties).name || (o.k === 'fault' ? 'Fault' : 'Dyke'), dist(o.t * S.len) + ' from A', facts(o.f.properties).rock, () => showLine(o.k, o.f, S.at(o.t), true))).join('') || `<p class="mut">${S.miss ? 'Could not be loaded just now.' : 'No major ones mapped at 1:625,000 scale.'}</p>`}
+  <div class="tabs"><button data-act="${acts.push(() => { sec = null; secStart(); }) - 1}">Draw another</button></div><small>Heights: Terrain Tiles on AWS (Mapzen and its data sources, including Environment Agency lidar). Rocks: BGS Geology 1:50,000, read at ${S.n} points, so thin beds can be missed.</small></div>`);
+  $('info').classList.add('wide');
+  const svg = $('secSvg'), draw = () => {
+    const W = svg.clientWidth; if (!W) return; const pw = W - Lm - 8, span = Math.max(hi - lo, 20), base = lo - span * .7, x = t => Lm + t * pw, y = h => T + (hi - h) / (hi - base) * (H - T - B);
+    const hAt = t => { const q = t * S.m, i = Math.min(S.m - 1, Math.floor(q)); return S.hs[i] + (S.hs[i + 1] - S.hs[i]) * (q - i); };
+    const top = (p, q) => { const o = [p]; for (let i = Math.ceil(p * S.m); i <= q * S.m; i++) o.push(i / S.m); o.push(q); return o.map(t => `${x(t).toFixed(1)},${y(hAt(t)).toFixed(1)}`).join(' '); };
+    const ve = ((H - T - B) / (hi - base)) / (pw / S.len), line = (o, c, d) => `<line x1="${x(o.t)}" x2="${x(o.t)}" y1="${y(hAt(o.t)) - 7}" y2="${H - B}" stroke="${c}" stroke-width="2.5" ${d}/>`;
+    const ticks = [lo, (lo + hi) / 2, hi].map(Math.round).filter((v, i, q) => q.indexOf(v) === i && (i === 0 || hi - lo > 15));
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    svg.innerHTML = `<defs><linearGradient id="fade" x1="0" x2="0" y1="0" y2="1"><stop offset=".45" stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient><mask id="mk"><rect width="${W}" height="${H - B}" fill="url(#fade)"/></mask></defs>
+    <g mask="url(#mk)">${S.segs.map(s => { const p = s.s / S.n, q = s.e / S.n; return `<polygon points="${x(p)},${H - B} ${top(p, q)} ${x(q)},${H - B}" fill="${info[s.k].col}"/>`; }).join('')}</g>
+    <polyline points="${top(0, 1)}" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/>${S.fa.map(o => line(o, 'currentColor', 'stroke-dasharray="6 4"')).join('')}${S.dy.map(o => line(o, '#d4001f', '')).join('')}
+    ${S.segs.filter(s => (s.e - s.s) / S.n * pw > 20).map(s => { const t = (s.s + s.e) / 2 / S.n, Y = y(hAt(t)) + 20; return `<circle cx="${x(t)}" cy="${Y}" r="10" fill="#fff"/><text x="${x(t)}" y="${Y + 4.5}" text-anchor="middle" style="fill:#211b2a;font-weight:700">${info[s.k].no}</text>`; }).join('')}
+    ${ticks.map(v => `<text x="${Lm - 6}" y="${y(v) + 4}" text-anchor="end">${v} m</text>`).join('')}<text x="${Lm}" y="${H - 6}">A</text><text x="${W - 8}" y="${H - 6}" text-anchor="end">B</text><text x="${Lm + pw / 2}" y="${H - 6}" text-anchor="middle">Height stretched ${ve < 10 ? ve.toFixed(1) : Math.round(ve)} times</text>`;
+  };
+  secRo.disconnect(); secRo.observe(svg); draw(); secDraw = draw;
+}
+let secDraw = () => {}; const secRo = new ResizeObserver(() => secDraw());
+$('bSec').onclick = secStart;
+function hint() { $('foot').hidden = !$('info').hidden; $('foot').textContent = sec ? (sec.length ? 'Now tap the other end of the line' : 'Tap where the cross section starts') : watch !== null && hereName ? 'You are on: ' + hereName : map.getZoom() < 13 && (cfg.bed || cfg.sup) ? 'Overview map. Zoom in for detail' : 'Tap the map to identify the rock'; }
+map.on('click', e => { $('hits').hidden = true; if (!$('layers').hidden && innerWidth <= 760) return showLayers(false); if (!secPick(e.latlng)) inspect(e.latlng); });
 let mv; map.on('moveend', () => { const c = map.getCenter(); cfg.view = [c.lat, c.lng, map.getZoom()]; save(); hint(); clearTimeout(mv); mv = setTimeout(() => { drawLines(); drawSites(); }, 250); });
 
 setBase(); drawPins(); drawSites(); drawLines(); hint();

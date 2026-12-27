@@ -18,6 +18,11 @@ button{cursor:pointer}
 #tools{position:absolute;z-index:4;right:12px;top:calc(80px + env(safe-area-inset-top,0px));display:grid;gap:8px}
 #tools button{width:48px;height:48px;border:0;border-radius:10px;background:var(--p);box-shadow:0 2px 9px #0004;display:grid;place-items:center}
 #tools button[aria-expanded=true],#tools button.on{background:var(--head);color:#fff}
+#tools button.idle{color:#1d86d8}
+#info.wide{top:auto;width:auto;right:76px;height:min(470px,56%)}
+#secSvg{display:block;width:100%;height:210px;margin:6px 0 12px;font-size:13px}#secSvg text{fill:currentColor}
+.no{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:6px;margin-right:8px;font-style:normal;font-size:14px;color:#111;border:1px solid #0004;text-shadow:0 0 3px #fff,0 0 3px #fff}
+.ab{background:#211b2a;color:#fff;border:2px solid #fff;border-radius:50%;font-weight:700;text-align:center;line-height:22px}
 svg.i{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .sheet{position:absolute;z-index:6;background:var(--p);overflow:auto;overscroll-behavior:contain;box-shadow:0 0 22px #0005}
 #info{left:12px;top:calc(78px + env(safe-area-inset-top,0px));bottom:26px;width:400px;border-radius:12px}
@@ -46,10 +51,11 @@ label.f{display:block;margin:10px 0 4px;font-weight:600}
 input[type=range]{width:100%;accent-color:#8b2f8f;height:30px}
 .key{display:inline-block;width:26px;height:0;border-top:4px solid}.dot{display:inline-block;width:14px;height:14px;border-radius:50%;margin:0 6px}
 .warn{background:var(--soft);padding:10px 12px;border-radius:8px;font-size:15px}
-#foot{position:absolute;z-index:3;left:50%;transform:translateX(-50%);bottom:26px;background:var(--p);padding:4px 12px;border-radius:8px;box-shadow:0 2px 8px #0003;font-size:14px;white-space:nowrap}
+#foot{max-width:calc(100% - 24px);overflow:hidden;text-overflow:ellipsis;position:absolute;z-index:3;left:50%;transform:translateX(-50%);bottom:26px;background:var(--p);padding:4px 12px;border-radius:8px;box-shadow:0 2px 8px #0003;font-size:14px;white-space:nowrap}
 #toast{position:absolute;z-index:9;left:50%;bottom:70px;transform:translateX(-50%);background:#211b2a;color:#fff;padding:10px 16px;border-radius:8px;width:max-content;max-width:90%}
 .leaflet-container{font:inherit}.leaflet-control-attribution{font-size:11px}
 @media(max-width:760px){
  #info{left:0;right:0;top:auto;bottom:0;width:auto;height:56%;border-radius:16px 16px 0 0}
+ #info.wide{right:0}
  #layers{right:0;left:0;top:auto;bottom:0;width:auto;max-height:75%;border-radius:16px 16px 0 0}
  .sw,.sw svg{height:96px}#foot{bottom:24px}}

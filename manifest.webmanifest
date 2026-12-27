@@ -1,0 +1,2 @@
+{"name":"Rock map of England","short_name":"Rock map","description":"Tap anywhere in England to see the rock beneath you. Works with no signal.","id":"./","start_url":"./","scope":"./","display":"standalone","background_color":"#4a1d4f","theme_color":"#4a1d4f","lang":"en-GB",
+"icons":[{"src":"icons/icon-192.png","sizes":"192x192","type":"image/png"},{"src":"icons/icon-512.png","sizes":"512x512","type":"image/png"},{"src":"icons/icon-512.png","sizes":"512x512","type":"image/png","purpose":"maskable"}]}

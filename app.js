@@ -15,32 +15,36 @@ const toast = m => { $('toast').textContent = m; $('toast').hidden = false; clea
 
 const map = L.map('map', {zoomControl:false, minZoom:6, maxZoom:18, maxBounds:[[48.5,-9],[61.5,4]], preferCanvas:true}).setView(cfg.view.slice(0, 2), cfg.view[2]);
 L.control.scale({position:'bottomright'}).addTo(map);
-map.createPane('geo').style.zIndex = 250;
+map.createPane('hill').style.zIndex = 190; map.createPane('geo0').style.zIndex = 245; map.createPane('geo').style.zIndex = 250;
 map.attributionControl.addAttribution('Contains British Geological Survey materials © UKRI ' + new Date().getFullYear());
 
 /* Base maps */
 const BASES = {
- osm:['OpenStreetMap','https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19, attribution:'© OpenStreetMap contributors'}],
- topo:['Topographic (Esri)','https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',{maxZoom:19, attribution:'Esri and data providers'}],
+ hills:['Hills and towns (works offline)', '', {}],
+ osm:['OpenStreetMap','https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19, crossOrigin:'anonymous', attribution:'© OpenStreetMap contributors'}],
+ topo:['Topographic (Esri)','https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',{maxZoom:19, crossOrigin:'anonymous', attribution:'Esri and data providers'}],
  contour:['Contours (OpenTopoMap)','https://a.tile.opentopomap.org/{z}/{x}/{y}.png',{maxNativeZoom:17, attribution:'© OpenStreetMap contributors, SRTM, OpenTopoMap (CC-BY-SA)'}],
- sat:['Satellite (Esri)','https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19, attribution:'Esri, Maxar, Earthstar Geographics'}],
+ sat:['Satellite (Esri)','https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19, crossOrigin:'anonymous', attribution:'Esri, Maxar, Earthstar Geographics'}],
  os:['OS Outdoor (needs OS key)','https://api.os.uk/maps/raster/v1/zxy/Outdoor_3857/{z}/{x}/{y}.png?key={key}',{minZoom:7, maxZoom:20, attribution:'Contains OS data © Crown copyright'}]};
 let base;
 function setBase() {
   if (cfg.base === 'os' && !cfg.osKey) { toast('Add an OS Data Hub key below to use the OS map.'); cfg.base = 'topo'; }
   if (base) map.removeLayer(base);
   const b = BASES[cfg.base] || BASES.topo; let bad = 0, ok = 0;
+  if (cfg.base === 'hills') { base = null; return drawOff(); }
   const me = base = L.tileLayer(b[1], {...b[2], key: encodeURIComponent(cfg.osKey), referrerPolicy:'strict-origin-when-cross-origin'});
-  me.on('tileload', () => ok++).on('tileerror', () => { if (++bad === 6 && !ok && me === base) toast(`${b[0]} is not loading. Try another base map in Layers.`); });
-  me.addTo(map).bringToBack();
+  me.on('tileload', () => ok++).on('tileerror', () => { if (++bad === 6 && !ok && me === base) probe().then(() => off || toast(`${b[0]} is not loading. Try another base map in Layers.`)); });
+  me.addTo(map).bringToBack(); drawOff();
 }
 
 /* BGS 1:50,000 picture layers. Layer names are read from the service so a BGS rename does not break them. */
+let off = !navigator.onLine, probed = 0;
 let wmsNames = {bed:['BGS.50k.Bedrock'], sup:['BGS.50k.Superficial.deposits'], lin:['BGS.50k.Linear.features']}, gfi = 'text/xml';
 const wms = {};
-const Overview = L.TileLayer.extend({getTileUrl(c) { // 1:625,000 picture tiles for wide views
-  const z = 40075016.685578 / 2 ** c.z, h = 20037508.342789, x = c.x * z - h, y = h - c.y * z;
-  return `${R625}?bbox=${x},${y - z},${x + z},${y}&bboxSR=3857&imageSR=3857&size=256,256&format=png32&transparent=true&layers=show:${this.options.n}&f=image`; }});
+const box3857 = (z, x, y) => { const w = 40075016.685578 / 2 ** z, h = 20037508.342789, l = x * w - h, t = h - y * w; return [l, t - w, l + w, t].join(); };
+const url625 = (n, z, x, y) => `${R625}?bbox=${box3857(z, x, y)}&bboxSR=3857&imageSR=3857&size=256,256&format=png32&transparent=true&layers=show:${n}&f=image`;
+const url50 = (k, z, x, y) => `${WMS}?service=WMS&version=1.3.0&request=GetMap&layers=${wmsNames[k].join()}&styles=&crs=EPSG:3857&bbox=${box3857(z, x, y)}&width=256&height=256&format=image/png&transparent=true`;
+const Geo = L.TileLayer.extend({getTileUrl(c) { return this.options.make(this._getZoomForUrl(), c.x, c.y); }});
 async function get(url, type = 'json', ms = 25000, opt = {}) {
   const c = new AbortController(), t = setTimeout(() => c.abort(), ms);
   try { const r = await fetch(url, {...opt, signal:c.signal}); if (!r.ok) throw Object.assign(new Error('HTTP ' + r.status), {status:r.status}); return await r[type](); }
@@ -59,10 +63,10 @@ async function readCaps() {
 }
 function drawWms() {
   for (const k in wms) { map.removeLayer(wms[k]); delete wms[k]; }
-  if (cfg.bed) wms.bed6 = new Overview('', {n:3, pane:'geo', maxZoom:12, opacity:cfg.op}).addTo(map);
-  if (cfg.sup) wms.sup6 = new Overview('', {n:2, pane:'geo', maxZoom:12, opacity:cfg.op}).addTo(map);
+  if (cfg.bed && !off) wms.bed6 = new Geo('', {crossOrigin:'anonymous', make:(z, x, y) => url625(3, z, x, y), pane:'geo', maxZoom:12, opacity:cfg.op}).addTo(map);
+  if (cfg.sup && !off) wms.sup6 = new Geo('', {crossOrigin:'anonymous', make:(z, x, y) => url625(2, z, x, y), pane:'geo', maxZoom:12, opacity:cfg.op}).addTo(map);
   for (const k of ['bed','sup','lin']) {
-    if (cfg[k]) wms[k] = L.tileLayer.wms(WMS, {layers:wmsNames[k].join(), format:'image/png', transparent:true, version:'1.3.0', opacity:k === 'lin' ? 1 : cfg.op, pane:'geo', minZoom:13}).addTo(map);
+    if (cfg[k]) wms[k] = new Geo('', {crossOrigin:'anonymous', make:(z, x, y) => url50(k, z, x, y), maxNativeZoom:off ? 15 : 18, opacity:k === 'lin' ? 1 : cfg.op, pane:'geo', minZoom:13}).addTo(map);
   }
   hint();
 }
@@ -70,10 +74,25 @@ function drawWms() {
 /* BGS 1:625,000 vector data */
 const prop = (o, ...res) => { for (const re of res) for (const k in o) if (re.test(k) && o[k] != null && String(o[k]).trim()) return String(o[k]).trim(); return ''; };
 const nice = s => { s = String(s || ''); return s === s.toUpperCase() ? s.charAt(0) + s.slice(1).toLowerCase() : s; };
-const facts = p => ({name:nice(prop(p, /^lex_d$/i, /^fltname_d$/i)).replace(/^Unnamed igneous intrusion, (.)/, (_, c) => 'Igneous intrusion, ' + c.toUpperCase()), rock:nice(prop(p, /^rcs_d$/i, /^rock_d$/i)), feat:nice(prop(p, /^feature_d$/i)), grp:[prop(p, /^fm_eq_d$/i), prop(p, /^subgp_eq_d$/i), prop(p, /^gp_eq_d$/i)].join(' '),
+const facts = p => ({name:nice(prop(p, /^lex_d$/i, /^fltname_d$/i)).replace(/^Unnamed igneous intrusion, (.)/, (_, c) => 'Igneous intrusion, ' + c.toUpperCase()).replace(/^(Igneous intrusion, .* to )(.)/, (_, a, c) => a + c.toUpperCase()), rock:nice(prop(p, /^rcs_d$/i, /^rock_d$/i)), feat:nice(prop(p, /^feature_d$/i)), grp:[prop(p, /^fm_eq_d$/i), prop(p, /^subgp_eq_d$/i), prop(p, /^gp_eq_d$/i)].join(' '),
   age:([prop(p, /^max_(period|system)$/i), prop(p, /^min_(period|system)$/i)].map(v => v.charAt(0).toUpperCase() + v.slice(1).toLowerCase()).filter((v, i, a) => v && a.indexOf(v) === i).join(' to ')), link:/^https:\/\/[\w.-]*bgs\.ac\.uk\//.test(prop(p, /^lex_web$/i)) ? prop(p, /^lex_web$/i) : ''});
 const cache = new Map();
-function ogc(k, b, limit = 500) {
+/* England at 1:625,000 is packed in data/ so rock lookups work with no signal */
+const packs = {};
+function pack(k) {
+  return packs[k] ??= get(`data/${k}.json`, 'json', 60000).then(d => d.f.map(([a, line, polys]) => {
+    let w = 1e9, s = 1e9, e = -1e9, n = -1e9;
+    const c = polys.map(p => p.map(r => { let x = 0, y = 0; const o = []; for (let i = 0; i < r.length; i += 2) { x += r[i]; y += r[i + 1]; if (x < w) w = x; if (x > e) e = x; if (y < s) s = y; if (y > n) n = y; o.push([x / 1e4, y / 1e4]); } return o; }));
+    return {type:'Feature', bb:[w / 1e4, s / 1e4, e / 1e4, n / 1e4], properties:Object.fromEntries(d.k.map((q, i) => [q, d.a[a][i]])), geometry:line ? {type:'MultiLineString', coordinates:c.flat()} : {type:'MultiPolygon', coordinates:c}};
+  })).catch(e => { delete packs[k]; throw e; });
+}
+const inBox = (f, b) => f.bb[0] <= b[2] && f.bb[2] >= b[0] && f.bb[1] <= b[3] && f.bb[3] >= b[1];
+function ogc(k, b, limit) {
+  if (local || b[3] > 55.8 || b[0] < -6.4) return ogcNet(k, b, limit);
+  return pack(k).then(fs => fs.filter(f => inBox(f, b)), () => ogcNet(k, b, limit));
+}
+const at625 = async (k, ll) => (await ogc(k, [ll.lng - 4e-4, ll.lat - 4e-4, ll.lng + 4e-4, ll.lat + 4e-4], 10)).find(f => contains(f.geometry, ll.lng, ll.lat))?.properties;
+function ogcNet(k, b, limit = 500) {
   const url = `${OGC}${COL[k]}/items.json?limit=${limit}&precision=5&bbox=${b.map(n => n.toFixed(4)).join()}`;
   if (!cache.has(url)) { if (cache.size > 60) cache.delete(cache.keys().next().value); cache.set(url, get(url).then(j => j.features || []).catch(e => { cache.delete(url); throw e; })); }
   return cache.get(url);
@@ -188,8 +207,9 @@ function sitesHtml(ll) {
 const safety = '<p class="warn">Mapped rock may lie under soil or drift. Get the landowner\'s permission, do not hammer at protected sites (SSSIs), and stay out of old mine workings.</p>';
 
 async function attrsAt(k, ll) { // 1:50,000 attributes at a point
+  if (off) throw new Error('offline');
   const z = Math.max(map.getZoom(), 14), p = map.project(ll, z), a = map.unproject(p.subtract([50, 50]), z), b = map.unproject(p.add([51, 51]), z), c = L.CRS.EPSG3857, s = c.project(a), t = c.project(b);
-  const ns = wmsNames[k].join(), txt = await get(`${WMS}?service=WMS&version=1.3.0&request=GetFeatureInfo&layers=${ns}&query_layers=${ns}&styles=&crs=EPSG:3857&bbox=${s.x},${t.y},${t.x},${s.y}&width=101&height=101&i=50&j=50&format=image/png&info_format=${encodeURIComponent(gfi)}&feature_count=5`, 'text');
+  const ns = wmsNames[k].join(), txt = await get(`${WMS}?service=WMS&version=1.3.0&request=GetFeatureInfo&layers=${ns}&query_layers=${ns}&styles=&crs=EPSG:3857&bbox=${s.x},${t.y},${t.x},${s.y}&width=101&height=101&i=50&j=50&format=image/png&info_format=${encodeURIComponent(gfi)}&feature_count=5`, 'text', 12000);
   if (/^\s*\{/.test(txt)) return (JSON.parse(txt).features || []).map(f => f.properties);
   const x = new DOMParser().parseFromString(txt, 'text/xml'); return [...x.getElementsByTagName('FIELDS')].map(e => Object.fromEntries([...e.attributes].map(q => [q.name, q.value])));
 }
@@ -251,12 +271,13 @@ function listPins() { ++token; acts = []; panel(`<div class="pad"><h2>My saved f
 function showLayers(on) {
   $('layers').hidden = !on; $('bLay').setAttribute('aria-expanded', on); if (!on) return;
   const c = (k, t, key) => `<label class="row"><input type="checkbox" id="l-${k}" data-k="${k}" ${cfg[k] ? 'checked' : ''}>${t}${key || ''}</label>`;
-  $('layers').innerHTML = `<button class="x" aria-label="Close layers" data-close>×</button><h3>Geology</h3>${c('bed', 'Bedrock')}${c('sup', 'Superficial deposits')}${c('lin', 'Veins and other lines (close zoom)')}${c('dyke', 'Dykes and thin intrusions', '<i class="key" style="color:#d4001f"></i>')}${c('fault', 'Major faults', '<i class="key" style="color:#888;border-top-style:dashed"></i>')}${c('loc', 'Mineral localities', '<i class="dot" style="background:#0a6ebd"></i>')}
+  $('layers').innerHTML = `<button class="x" aria-label="Close layers" data-close>×</button>${appHtml()}<h3>Geology</h3>${c('bed', 'Bedrock')}${c('sup', 'Superficial deposits')}${c('lin', 'Veins and other lines (close zoom)')}${c('dyke', 'Dykes and thin intrusions', '<i class="key" style="color:#d4001f"></i>')}${c('fault', 'Major faults', '<i class="key" style="color:#888;border-top-style:dashed"></i>')}${c('loc', 'Mineral localities', '<i class="dot" style="background:#0a6ebd"></i>')}
   <label class="f" for="l-op">Rock colour strength</label><input type="range" id="l-op" min=".1" max="1" step=".05" value="${cfg.op}">
   <label class="f" for="l-base">Base map</label><select id="l-base">${Object.entries(BASES).map(([k, b]) => `<option value="${k}" ${k === cfg.base ? 'selected' : ''}>${b[0]}</option>`).join('')}</select>
   <h3>Mindat</h3><p id="mdState" class="mut" role="status">${mdReady ? `${sites.length} Mindat localities saved on this device.` : 'Showing the built-in list. Add your own free Mindat API key to load the UK localities.'}</p>
   <label class="f" for="l-md">Mindat API key</label><input id="l-md" type="password" autocomplete="off" value="${esc(cfg.mdKey)}"><p style="margin-top:8px"><button class="btn go" id="mdGo">Load localities</button></p>
   <h3>Ordnance Survey</h3><label class="f" for="l-os">OS Data Hub key (optional)</label><input id="l-os" type="password" autocomplete="off" value="${esc(cfg.osKey)}"><p class="mut" style="margin-top:8px">Keys stay in this browser and are sent only to the service they belong to.</p>`;
+  wireApp();
   $('mdGo').onclick = () => { cfg.mdKey = $('l-md').value.trim(); save(); if (cfg.mdKey) loadMindat(true); else $('mdState').textContent = 'Enter a key first.'; };
 }
 $('layers').addEventListener('input', e => { if (e.target.id === 'l-op') { cfg.op = +e.target.value; for (const k in wms) if (k !== 'lin') wms[k].setOpacity(cfg.op); save(); } });
@@ -273,12 +294,13 @@ $('search').addEventListener('submit', async e => {
   const m = s.match(/^(-?\d+(?:\.\d+)?)[,\s]+(-?\d+(?:\.\d+)?)$/), g = fromGrid(s);
   if (g) return go(g, 14); if (m && +m[1] > 49 && +m[1] < 61) return go([+m[1], +m[2]], 14);
   H.hidden = false; H.innerHTML = '<p>Searching</p>';
+  const twn = (await towns().catch(() => [])).filter(t => t[0].toLowerCase().startsWith(s.toLowerCase())).slice(0, 4).map(t => ({t:t[0], ll:[t[1], t[2]]}));
   const loc = sites.filter(x => x.n.toLowerCase().includes(s.toLowerCase())).slice(0, 5).map(x => ({t:x.n, s:x})); let out = [], fail;
   try {
     if (/^[a-z]{1,2}\d[a-z\d]?\s*\d[a-z]{2}$/i.test(s)) { const r = (await get('https://api.postcodes.io/postcodes/' + encodeURIComponent(s))).result; out = [{t:`${r.postcode}, ${r.admin_district}`, ll:[r.latitude, r.longitude]}]; }
     else out = (await get('https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=gb&limit=6&q=' + encodeURIComponent(s))).map(r => ({t:r.display_name, ll:[+r.lat, +r.lon]}));
   } catch { fail = true; }
-  const all = [...loc, ...out]; H.innerHTML = all.map((r, i) => `<button data-i="${i}">${esc(r.t)}${r.s ? ' <small>mineral site</small>' : ''}</button>`).join('') || `<p>${fail ? 'Place search is not answering. Try a grid reference such as NY 880 283.' : 'Nothing found. Try a nearby town, a postcode or a grid reference.'}</p>`;
+  if (!out.length) out = twn; const all = [...loc, ...out]; H.innerHTML = all.map((r, i) => `<button data-i="${i}">${esc(r.t)}${r.s ? ' <small>mineral site</small>' : ''}</button>`).join('') || `<p>${fail ? off ? 'No signal, and that is not in the saved list of towns. Try a grid reference such as NY 880 283.' : 'Place search is not answering. Try a grid reference such as NY 880 283.' : 'Nothing found. Try a nearby town, a postcode or a grid reference.'}</p>`;
   H.onclick = ev => { const r = all[ev.target.closest('button')?.dataset.i]; if (!r) return; H.hidden = true; if (r.s) { map.setView([r.s.y, r.s.x], 13); showSite(r.s); } else go(r.ll); };
 });
 
@@ -304,7 +326,7 @@ async function onFix(p) {
   if (map.distance(ll, hereAt) > 40 && Date.now() - hereBusy > 8000) { hereBusy = Date.now(); hereAt = ll; const old = hereName; await nameHere(ll);
     if (hereName && old && hereName !== old) { if (hereTok === token && !$('info').hidden) { inspect(ll); hereTok = token; } else toast('New rock: ' + hereName); } }
 }
-async function nameHere(ll) { try { const f = (await attrsAt('bed', ll))[0]; if (watch === null) return; const t = f && facts(f); hereName = t ? `${matchRocks(t.rock)[0]?.name || t.rock} (${t.name})` : ''; hint(); } catch {} }
+async function nameHere(ll) { try { const f = await attrsAt('bed', ll).then(r => r[0], () => at625('bed', ll)); if (watch === null) return; const t = f && facts(f); hereName = t ? `${matchRocks(t.rock)[0]?.name || t.rock} (${t.name})` : ''; hint(); } catch {} }
 $('bLoc').onclick = () => {
   if (!navigator.geolocation) return toast('This browser cannot share a location. Search for a postcode instead.');
   if (watch !== null && follow) { stopLoc(); return toast('Stopped following your location.'); }
@@ -330,6 +352,7 @@ function secPick(ll) {
 }
 const tiles = new Map();
 function heightTile(z, x, y) {
+  if (tiles.size > 150) tiles.delete(tiles.keys().next().value);
   const k = `${z}/${x}/${y}`;
   if (!tiles.has(k)) tiles.set(k, new Promise((ok, no) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onerror = () => { tiles.delete(k); no(new Error('tile')); };
     i.onload = () => { const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d', {willReadFrequently:true}); g.drawImage(i, 0, 0); ok(g.getImageData(0, 0, 256, 256).data); };
@@ -352,8 +375,8 @@ async function section(a, b) {
   $('toast').hidden = true; panel('<div class="pad"><h2>Cross section</h2><p id="secMsg" role="status">Reading heights and rocks along the line.</p></div>'); $('info').classList.add('wide');
   map.fitBounds(L.latLngBounds(a, b), {paddingTopLeft:[30, 90], paddingBottomRight:[80, innerHeight - $('info').getBoundingClientRect().top + 25], maxZoom:15, animate:false});
   const hz = len < 8000 ? 13 : len < 25000 ? 12 : 11, m = 160, geo = Array(n), box = [Math.min(a.lng, b.lng) - .001, Math.min(a.lat, b.lat) - .001, Math.max(a.lng, b.lng) + .001, Math.max(a.lat, b.lat) + .001];
-  let next = 0, done = 0, bad = 0;
-  const work = async () => { while (next < n && me === token) { const i = next++; try { const f = (await attrsAt('bed', at((i + .5) / n)))[0]; geo[i] = f ? facts(f) : 0; } catch { geo[i] = null; bad++; }
+  let next = 0, done = 0, bad = 0, coarse = 0;
+  const work = async () => { while (next < n && me === token) { const i = next++; try { const f = (await attrsAt('bed', at((i + .5) / n)))[0]; geo[i] = f ? facts(f) : 0; } catch { try { const f = await at625('bed', at((i + .5) / n)); geo[i] = f ? facts(f) : 0; coarse++; } catch { geo[i] = null; bad++; } }
     done++; if (me === token && $('secMsg')) $('secMsg').textContent = `Reading heights and rocks along the line: ${Math.round(done / n * 100)}%`; } };
   const [hs, fa, dy] = await Promise.all([Promise.all(Array.from({length:m + 1}, (_, i) => height(at(i / m), hz))).catch(() => null), ogc('fault', box, 1000).catch(() => null), ogc('dyke', box, 1000).catch(() => null), ...Array.from({length:6}, work)]);
   if (me !== token) return;
@@ -361,7 +384,7 @@ async function section(a, b) {
   if (!hs) return fail('Ground heights could not be loaded. Check your connection and draw the line again.');
   if (bad > n / 2) return fail('The BGS service did not answer for most of the line. Draw it again in a moment.');
   const segs = []; geo.forEach((g, i) => { const k = g ? g.name + '|' + g.rock : g === 0 ? '0' : 'x', l = segs.at(-1); if (l?.k === k) l.e = i + 1; else segs.push({k, g, s:i, e:i + 1}); });
-  drawSection({a, b, len, n, m, hs, segs, at, fa:crossings(fa, a, b), dy:crossings(dy, a, b), miss:!fa || !dy});
+  drawSection({a, b, len, n, m, hs, segs, at, fa:crossings(fa, a, b), dy:crossings(dy, a, b), miss:!fa || !dy, coarse});
 }
 function drawSection(S) {
   acts = []; const keys = [...new Set(S.segs.map(s => s.k))], used = {}, info = {};
@@ -372,7 +395,7 @@ function drawSection(S) {
   <p class="warn">The top line and the colours at the surface are mapped. Colours fade out below because this data does not show how the layers tilt or how thick they are. Faults and dykes are drawn vertical for the same reason.</p>
   <h3>Rocks along the line, A to B</h3>${S.segs.map(s => { const i = info[s.k]; return `<button class="near" data-act="${acts.push(() => { const p = S.at((s.s + s.e) / 2 / S.n); inspect(p); }) - 1}"><b><i class="no" style="background:${i.col}">${i.no}</i>${esc(s.g ? s.g.name || s.g.rock : s.g === 0 ? 'Sea or not mapped' : 'Could not be read')}</b><span>${dist((s.e - s.s) / S.n * S.len)}</span>${s.g ? `<small>${esc(s.g.rock)}${s.g.age ? ', ' + esc(s.g.age) : ''}</small>` : ''}</button>`; }).join('')}
   <h3>Faults and dykes crossed</h3>${[...S.fa.map(o => ({...o, k:'fault'})), ...S.dy.map(o => ({...o, k:'dyke'}))].sort((x, y) => x.t - y.t).map(o => row(facts(o.f.properties).name || (o.k === 'fault' ? 'Fault' : 'Dyke'), dist(o.t * S.len) + ' from A', facts(o.f.properties).rock, () => showLine(o.k, o.f, S.at(o.t), true))).join('') || `<p class="mut">${S.miss ? 'Could not be loaded just now.' : 'No major ones mapped at 1:625,000 scale.'}</p>`}
-  <div class="tabs"><button data-act="${acts.push(() => { sec = null; secStart(); }) - 1}">Draw another</button></div><small>Heights: Terrain Tiles on AWS (Mapzen and its data sources, including Environment Agency lidar). Rocks: BGS Geology 1:50,000, read at ${S.n} points, so thin beds can be missed.</small></div>`);
+  <div class="tabs"><button data-act="${acts.push(() => { sec = null; secStart(); }) - 1}">Draw another</button></div><small>Heights: Terrain Tiles on AWS (Mapzen and its data sources, including Environment Agency lidar). Rocks: BGS Geology ${S.coarse ? S.coarse === S.n ? '1:625,000 (saved on this device)' : '1:50,000 and 1:625,000' : '1:50,000'}, read at ${S.n} points, so thin beds can be missed.</small></div>`);
   $('info').classList.add('wide');
   const svg = $('secSvg'), draw = () => {
     const W = svg.clientWidth; if (!W) return; const pw = W - Lm - 8, span = Math.max(hi - lo, 20), base = lo - span * .7, x = t => Lm + t * pw, y = h => T + (hi - h) / (hi - base) * (H - T - B);
@@ -391,11 +414,79 @@ function drawSection(S) {
 }
 let secDraw = () => {}; const secRo = new ResizeObserver(() => secDraw());
 $('bSec').onclick = secStart;
-function hint() { $('foot').hidden = !$('info').hidden; $('foot').textContent = sec ? (sec.length ? 'Now tap the other end of the line' : 'Tap where the cross section starts') : watch !== null && hereName ? 'You are on: ' + hereName : map.getZoom() < 13 && (cfg.bed || cfg.sup) ? 'Overview map. Zoom in for detail' : 'Tap the map to identify the rock'; }
+function hint() { $('foot').hidden = !$('info').hidden; $('foot').textContent = (off ? 'Offline. ' : '') + (sec ? (sec.length ? 'Now tap the other end of the line' : 'Tap where the cross section starts') : watch !== null && hereName ? 'You are on: ' + hereName : !off && map.getZoom() < 13 && (cfg.bed || cfg.sup) ? 'Overview map. Zoom in for detail' : 'Tap the map to identify the rock'); }
 map.on('click', e => { $('hits').hidden = true; if (!$('layers').hidden && innerWidth <= 760) return showLayers(false); if (!secPick(e.latlng)) inspect(e.latlng); });
-let mv; map.on('moveend', () => { const c = map.getCenter(); cfg.view = [c.lat, c.lng, map.getZoom()]; save(); hint(); clearTimeout(mv); mv = setTimeout(() => { drawLines(); drawSites(); }, 250); });
+let mv; map.on('moveend', () => { const c = map.getCenter(); cfg.view = [c.lat, c.lng, map.getZoom()]; save(); hint(); clearTimeout(mv); mv = setTimeout(() => { drawLines(); drawSites(); drawOff(); if (off && Date.now() - probed > 10000) probe(); }, 250); });
 
+/* Working with no signal */
+async function probe() {
+  probed = Date.now(); if (local) return; let was = off;
+  try { await get('manifest.webmanifest?probe=' + probed, 'text', 5000, {cache:'no-store'}); off = false; } catch { off = true; }
+  if (was !== off) { if (!off) await readCaps(); drawWms(); setBase(); drawOff(); hint(); toast(off ? 'No signal. Using the maps saved on this device.' : 'Back online.'); }
+}
+addEventListener('offline', probe); addEventListener('online', probe);
+let townP; const towns = () => townP ??= local ? Promise.resolve([]) : get('data/towns.json').catch(e => { townP = null; throw e; });
+const Hills = L.GridLayer.extend({createTile(c, done) {
+  const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+  heightTile(c.z, c.x, c.y).then(d => { const h = (x, y) => { const i = (y * 256 + x) * 4; return d[i] * 256 + d[i + 1] + d[i + 2] / 256 - 32768; }, g = cv.getContext('2d'), im = g.createImageData(256, 256), k = 2 ** (c.z - 11) * .011;
+    for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) { const e = h(x, y), dx = (h(Math.min(255, x + 1), y) - h(Math.max(0, x - 1), y)) * k, dy = (h(x, Math.min(255, y + 1)) - h(x, Math.max(0, y - 1))) * k;
+      const l = (1 + .7 * dx + .7 * dy) / Math.sqrt(1 + dx*dx + dy*dy) * .82, i = (y * 256 + x) * 4, sea = e <= 0, v = Math.max(.35, Math.min(1.06, l + .1)); im.data[i] = (sea ? 190 : 238) * v; im.data[i+1] = (sea ? 212 : 236) * v; im.data[i+2] = (sea ? 226 : 224) * v; im.data[i+3] = 255; }
+    g.putImageData(im, 0, 0); done(null, cv); }, e => done(e, cv));
+  return cv; }});
+let hills, offRock, offRun = 0; const townLayer = L.layerGroup().addTo(map), rockRender = L.canvas({pane:'geo0', padding:.3});
+const inArea = c => areas.some(a => c.lat > a.b[1] && c.lat < a.b[3] && c.lng > a.b[0] && c.lng < a.b[2]);
+const colours = new Map();
+function rockColour(p) { const k = p.lex_d + p.rcs_d + p.rock_d; if (!colours.has(k)) { const t = facts(p), r = matchRocks(t.rock)[0] || matchRocks(t.name)[0]; let h = 7; for (const c of k) h = h * 31 + c.charCodeAt(0) >>> 0;
+  colours.set(k, '#' + [1, 3, 5].map(i => Math.max(0, Math.min(255, parseInt((r?.bg || '#999999').slice(i, i + 2), 16) + h % 5 * 13 - 26)).toString(16).padStart(2, 0)).join('')); } return colours.get(k); }
+async function drawOff() {
+  const run = ++offRun, show = off || cfg.base === 'hills', z = map.getZoom(), b = map.getBounds().pad(.25);
+  if (show && !hills) hills = new Hills({pane:'hill', maxNativeZoom:13, maxZoom:18, attribution:'Heights: Terrain Tiles on AWS. Towns: GeoNames'}).addTo(map); else if (!show && hills) { hills.remove(); hills = null; }
+  townLayer.clearLayers();
+  if (show) { const t = await towns().catch(() => []); if (run !== offRun) return; const got = [];
+    for (const [n, y, x, pop] of t) { if (got.length > 45) break; if (pop < [0,0,0,0,0,0,4e5,2e5,1e5,4e4,15e3,4e3][z] || !b.contains([y, x])) continue; const p = map.latLngToContainerPoint([y, x]); if (got.some(q => Math.abs(q.x - p.x) < 95 && Math.abs(q.y - p.y) < 26)) continue; got.push(p);
+      L.marker([y, x], {interactive:false, icon:L.divIcon({className:'town', html:esc(n), iconSize:[0, 0]})}).addTo(townLayer); } }
+  const want = off && (cfg.bed || cfg.sup) && !(z >= 13 && inArea(map.getCenter()));
+  if (!want) { offRock?.remove(); offRock = null; return; }
+  try { const q = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()], fs = [...cfg.bed ? await pack('bed') : [], ...cfg.sup ? await pack('sup') : []].filter(f => inBox(f, q)); if (run !== offRun) return;
+    const nu = L.geoJSON(fs, {interactive:false, renderer:rockRender, pane:'geo0', style:f => ({color:'#0006', weight:.6, fillColor:rockColour(f.properties), fillOpacity:cfg.op})}); offRock?.remove(); offRock = nu.addTo(map); } catch {}
+}
+/* Saved areas: detailed BGS tiles and heights, one cache per area so each can be deleted */
+let areas = store.get('areas', []), saving = null, installEvt = null;
+const canSave = !local && 'serviceWorker' in navigator && 'caches' in window, app = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+if (canSave) navigator.serviceWorker.register('sw.js').catch(() => {});
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; }); addEventListener('appinstalled', () => { installEvt = null; toast('Installed. Open Rock map from your home screen.'); });
+const mb = n => n < 1e6 ? 'under 1 MB' : (n / 1e6).toFixed(0) + ' MB';
+function areaUrls(b) {
+  const out = [], add = (z0, z1, f) => { for (let z = z0; z <= z1; z++) { const n = 2 ** z, X = l => Math.floor((l + 180) / 360 * n), Y = l => Math.floor((1 - Math.asinh(Math.tan(l * rad)) / Math.PI) / 2 * n); for (let x = X(b[0]); x <= X(b[2]); x++) for (let y = Y(b[3]); y <= Y(b[1]); y++) out.push(f(z, x, y)); } };
+  add(9, 13, (z, x, y) => `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`); for (const k of ['bed','lin', ...cfg.sup ? ['sup'] : []]) add(13, 15, (z, x, y) => url50(k, z, x, y));
+  return out;
+}
+const viewBox = () => { const b = map.getBounds(); return [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]; };
+function appHtml() {
+  if (local) return ''; const n = areaUrls(viewBox()).length;
+  return `<h3>Use it anywhere</h3>${app ? '' : installEvt ? '<p><button class="btn go" id="inst">Install the app</button></p>' : `<p>${/iPhone|iPad/.test(navigator.userAgent) ? 'To install: open this page in Safari, tap Share, then Add to Home Screen.' : 'To install: open your browser menu and choose Install app or Add to Home screen.'}</p>`}
+  <p class="mut">Rock types for all of England work with no signal. Save an area to keep its detailed map and hills too.</p>
+  ${!canSave ? '' : saving ? `<p id="svMsg" role="status">Saving</p><button class="btn" id="svStop">Stop saving</button>` : n > 1600 ? '<p class="mut">Zoom in to an area about 15 km across, then come back here to save it.</p>' : off ? '<p class="mut">You need a signal to save an area.</p>' : '<button class="btn go" id="svGo">Save the area on screen</button>'}
+  ${areas.map((a, i) => `<div class="area"><button class="near" data-area="${i}"><b>${esc(a.n)}</b><span>${mb(a.s)}</span></button><button class="btn" data-del="${i}" aria-label="Delete saved area ${esc(a.n)}">Delete</button></div>`).join('')}`;
+}
+function wireApp() {
+  if ($('inst')) $('inst').onclick = async () => { await installEvt.prompt(); installEvt = null; showLayers(true); };
+  if ($('svGo')) $('svGo').onclick = saveArea; if ($('svStop')) $('svStop').onclick = () => { saving.stop = true; };
+  document.querySelectorAll('[data-area]').forEach(e => e.onclick = () => { const b = areas[e.dataset.area].b; showLayers(false); map.fitBounds([[b[1], b[0]], [b[3], b[2]]]); });
+  document.querySelectorAll('[data-del]').forEach(e => e.onclick = async () => { const a = areas.splice(e.dataset.del, 1)[0]; store.set('areas', areas); await caches.delete(a.id).catch(() => {}); showLayers(true); drawOff(); });
+}
+async function saveArea() {
+  const b = viewBox(), urls = areaUrls(b), id = 'area-' + Date.now(), job = saving = {stop:false}, mid = map.getCenter(); let i = 0, done = 0, bad = 0, size = 0;
+  showLayers(true); navigator.storage?.persist?.().catch(() => {});
+  try {
+    const c = await caches.open(id), one = async u => { for (let t = 0; t < 2; t++) try { const r = await fetch(u, {cache:'reload'}); if (!r.ok || !/^image\//.test(r.headers.get('content-type') || '')) throw 0; const d = await r.blob(); await c.put(u, new Response(d, {headers:{'content-type':d.type, 'access-control-allow-origin':'*'}})); size += d.size; return; } catch (e) { if (e?.name === 'QuotaExceededError') { job.stop = job.full = true; return; } } bad++; };
+    await Promise.all(Array.from({length:6}, async () => { while (i < urls.length && !job.stop) { await one(urls[i++]); done++; if ($('svMsg')) $('svMsg').textContent = `Saving: ${Math.round(done / urls.length * 100)}%, ${mb(size)}. Keep the app open.`; if (bad > 30 && bad > done / 3) job.stop = job.lost = true; } }));
+    if (job.stop) { await caches.delete(id); toast(job.full ? 'There is not enough space on this device to save that area.' : job.lost ? 'The map services stopped answering, so the area was not saved. Try again later.' : 'Stopped. The area was not saved.'); }
+    else { const t = (await towns().catch(() => [])).map(t => [map.distance(mid, [t[1], t[2]]), t[0]]).sort((x, y) => x[0] - y[0])[0]; areas.push({id, n:t ? 'Near ' + t[1] : gridRef(mid.lat, mid.lng), b, s:size}); store.set('areas', areas); toast(bad ? `Area saved, but ${bad} map squares are missing.` : 'Area saved. It will work with no signal.'); }
+  } catch { await caches.delete(id).catch(() => {}); toast('The area could not be saved on this device.'); }
+  saving = null; if (!$('layers').hidden) showLayers(true);
+}
 setBase(); drawPins(); drawSites(); drawLines(); hint();
-readCaps().then(drawWms); loadMindat();
+drawWms(); if (!off) readCaps().then(drawWms); else probe(); loadMindat();
 window.rockmap = {toEN, toLL, gridRef, fromGrid, lineDist, contains, facts, map, inspect};
 }
